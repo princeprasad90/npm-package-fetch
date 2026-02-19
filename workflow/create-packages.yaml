@@ -1,0 +1,165 @@
+name: 📦 Export All NPM Dependencies as TGZ Bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      retention_days:
+        description: 'Days to keep artifacts'
+        required: false
+        default: '7'
+        type: choice
+        options:
+          - '1'
+          - '7'
+          - '14'
+          - '30'
+          - '90'
+
+jobs:
+  export-packages:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🟢 Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 📦 Install all dependencies
+        run: npm ci --verbose
+
+      - name: 🏗️ Create npm-packages directory
+        run: mkdir -p npm-packages
+
+      - name: 🚀 Export all packages as .tgz files
+        run: node scripts/export-all-dependencies.js
+
+      - name: 📋 List exported packages
+        run: |
+          echo "=== Exported Packages ==="
+          ls -lh npm-packages/ | tail -n +2
+          echo ""
+          echo "Total .tgz files: $(ls npm-packages/*.tgz 2>/dev/null | wc -l)"
+          echo "Total size: $(du -sh npm-packages/ | cut -f1)"
+
+      - name: 🗜️ Create compressed bundle
+        run: |
+          tar -czf npm-tgz-bundle.tar.gz npm-packages/
+          echo "Bundle size: $(du -sh npm-tgz-bundle.tar.gz | cut -f1)"
+
+      - name: 📦 Create ZIP archive for Windows users
+        run: |
+          apt-get update && apt-get install -y zip
+          zip -r npm-packages-bundle.zip npm-packages/
+          echo "ZIP size: $(du -sh npm-packages-bundle.zip | cut -f1)"
+
+      - name: 📤 Upload TAR.GZ artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages-tar-gz
+          path: npm-tgz-bundle.tar.gz
+          retention-days: ${{ github.event.inputs.retention_days || 7 }}
+          compression-level: 0
+
+      - name: 📤 Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages-zip
+          path: npm-packages-bundle.zip
+          retention-days: ${{ github.event.inputs.retention_days || 7 }}
+          compression-level: 0
+
+      - name: 📤 Upload individual packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages-tgz-files
+          path: npm-packages/
+          retention-days: ${{ github.event.inputs.retention_days || 7 }}
+
+      - name: 📊 Generate Summary Report
+        run: |
+          cat > report.md << 'EOF'
+          # NPM Dependencies Export Report
+          
+          ## 📦 Package Summary
+          - **Total .tgz files**: $(ls npm-packages/*.tgz 2>/dev/null | wc -l)
+          - **Total size**: $(du -sh npm-packages/ | cut -f1)
+          - **Bundle size (TAR.GZ)**: $(du -sh npm-tgz-bundle.tar.gz | cut -f1)
+          - **Bundle size (ZIP)**: $(du -sh npm-packages-bundle.zip | cut -f1)
+          - **Exported at**: $(date -u +'%Y-%m-%d %H:%M:%S UTC')
+          
+          ## 📥 Download Options
+          
+          Three download options are available in the **Artifacts** section:
+          
+          1. **npm-packages-tar-gz** - TAR.GZ format (Linux/Mac)
+             - Extract: `tar -xzf npm-tgz-bundle.tar.gz`
+          
+          2. **npm-packages-zip** - ZIP format (Windows/Mac/Linux)
+             - Extract: `unzip npm-packages-bundle.zip`
+          
+          3. **npm-packages-tgz-files** - Individual .tgz files
+             - Use individual packages directly
+          
+          ## 🚀 Usage in Office (No Internet)
+          
+          ### Step 1: Upload to your in-house npm feed
+          ```bash
+          # Extract the bundle
+          tar -xzf npm-tgz-bundle.tar.gz
+          
+          # Upload all .tgz files to your in-house npm feed
+          # Example for Verdaccio or similar
+          for file in npm-packages/*.tgz; do
+            npm publish "$file" --registry https://your-office-feed.com/npm/
+          done
+          ```
+          
+          ### Step 2: Configure npm to use in-house feed
+          ```bash
+          npm config set registry https://your-office-feed.com/npm/
+          ```
+          
+          ### Step 3: Install normally
+          ```bash
+          npm install
+          ```
+          
+          ## 📋 Package List
+          EOF
+          
+          echo "" >> report.md
+          echo "### Exported Packages" >> report.md
+          echo "" >> report.md
+          ls -1 npm-packages/*.tgz 2>/dev/null | xargs -I {} basename {} | sort >> report.md || echo "No packages found" >> report.md
+          
+          cat report.md
+
+      - name: 📝 Add summary to workflow
+        if: always()
+        run: |
+          {
+            echo "## ✅ NPM Export Complete"
+            echo ""
+            echo "### 📥 Download Your Bundles"
+            echo ""
+            echo "Go to **Actions** → Select this run → Scroll to **Artifacts**"
+            echo ""
+            echo "**Available Downloads:**"
+            echo "- 📦 **npm-packages-tar-gz** (for Linux/Mac)"
+            echo "- 📦 **npm-packages-zip** (for Windows/Mac/Linux)"
+            echo "- 📦 **npm-packages-tgz-files** (individual .tgz files)"
+            echo ""
+            echo "### 📊 Statistics"
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| Total .tgz files | $(ls npm-packages/*.tgz 2>/dev/null | wc -l) |"
+            echo "| Folder size | $(du -sh npm-packages/ 2>/dev/null \| cut -f1) |"
+            echo "| TAR.GZ bundle | $(du -sh npm-tgz-bundle.tar.gz 2>/dev/null \| cut -f1) |"
+            echo "| ZIP bundle | $(du -sh npm-packages-bundle.zip 2>/dev/null \| cut -f1) |"
+            echo "| Export time | $(date -u +'%Y-%m-%d %H:%M:%S UTC') |"
+          } >> $GITHUB_STEP_SUMMARY
